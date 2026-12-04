@@ -74,3 +74,5 @@ jobs:
           retention-days: 14
 
 # Rebuild with stable signing configuration
+
+# Rebuild after refreshing stable keystore secret
