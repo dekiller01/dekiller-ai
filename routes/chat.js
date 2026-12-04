@@ -26,13 +26,17 @@ router.post("/", async (req, res) => {
   try {
     let conversation = loadMemory();
     const userMessage = req.body.message || "";
-    const userImage = req.body.image; // 📸 Recibimos la imagen en Base64
+    const userImage = req.body.image;
+    // Contexto enviado por la app Android. Se usa solo para esta respuesta
+    // y no se agrega al historial persistente del servidor.
+    const memoryContext = typeof req.body.memoryContext === "string"
+      ? req.body.memoryContext.slice(0, 6000)
+      : "";
 
     if (!userMessage && !userImage) {
       return res.json({ reply: "⚠️ Escribe algo o envía una imagen." });
     }
 
-    // ⚡ comandos de sistema
     if (userMessage === "/reset") {
       saveMemory([]);
       return res.json({ reply: "🧠 Memoria borrada." });
@@ -44,9 +48,8 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // 🎯 INTERCEPTOR DE APPS (Se mantiene intacto)
     const mensajeMinusculas = userMessage.toLowerCase();
-    
+
     if (mensajeMinusculas.startsWith("abre ") || mensajeMinusculas.startsWith("abrir ")) {
       let app = mensajeMinusculas.replace("abre ", "").replace("abrir ", "").trim();
       let paquete = "";
@@ -63,48 +66,36 @@ router.post("/", async (req, res) => {
         conversation.push({ role: "assistant", content: respuestaApp });
         saveMemory(conversation.slice(-10));
 
-        return res.json({ 
-          reply: respuestaApp, 
-          comando: "open_app", 
-          paquete: paquete 
+        return res.json({
+          reply: respuestaApp,
+          comando: "open_app",
+          paquete: paquete
         });
       }
     }
 
-    // 📌 BÚSQUEDA EN PINTEREST
     const pinterestMatch = (() => {
       const text = userMessage.trim();
-
       const intent = /^(?:por favor,?\s*)?(?:busca|buscar|encuentra|muestra|muéstrame|muestrame|dame|enséñame|enseñame|search|find)\s+/i;
-
       if (!intent.test(text)) return null;
 
       let query = text.replace(intent, "").trim();
-
-      // Quitar Pinterest al principio o al final.
       query = query.replace(/^en\s+pinterest\s+/i, "");
       query = query.replace(/\s+(?:de|en)\s+pinterest[.!?]*$/i, "");
-
-      // Quitar palabras que indican que se solicita una imagen.
       query = query.replace(/^(?:(?:una?|algunas?)\s+)?(?:imágenes?|imagenes?|fotos?|wallpapers?)\s+(?:de|sobre)\s+/i, "");
       query = query.replace(/^(?:una?|algunas?)\s+(?:imagen|foto)\s+(?:de|sobre)\s+/i, "");
-
       query = query.replace(/[.!?]+$/, "").trim();
-
       return query ? { 1: query } : null;
     })();
 
     if (pinterestMatch) {
       const query = pinterestMatch[1];
-
       try {
         const pinterestUrl = `http://127.0.0.1:${process.env.PORT || 3001}/pinterest/search?q=${encodeURIComponent(query)}`;
         const response = await fetch(pinterestUrl);
         const data = await response.json();
 
-        if (!response.ok) {
-          throw new Error(data.error || "Pinterest search failed");
-        }
+        if (!response.ok) throw new Error(data.error || "Pinterest search failed");
 
         const reply = data.results.length
           ? `🔎 Encontré ${data.results.length} resultados de Pinterest para: ${query}`
@@ -113,50 +104,38 @@ router.post("/", async (req, res) => {
         conversation.push({ role: "user", content: userMessage });
         conversation.push({ role: "assistant", content: reply });
         saveMemory(conversation.slice(-10));
-
         return res.json({ reply, pinterest: data });
       } catch (error) {
         console.error("Pinterest tool:", error);
-
         return res.status(502).json({
           reply: "❌ No pude buscar en Pinterest ahora mismo.",
           error: "pinterest_unavailable"
         });
       }
     }
-    // 👁️ PREPARAR PAQUETE MULTIMODAL
+
     let messageContent;
-    
     if (userImage) {
-      // Formato especial que pide OpenRouter/OpenAI para imágenes
       messageContent = [
         { type: "text", text: userMessage || "Analiza esta imagen y descríbela." },
         { type: "image_url", image_url: { url: `data:image/jpeg;base64,${userImage}` } }
       ];
     } else {
-      // Si es solo texto, lo mandamos normal
       messageContent = userMessage;
     }
 
-    // Agregamos a la conversación y enviamos a la IA
     conversation.push({ role: "user", content: messageContent });
-    
-    const reply = await askAI(conversation);
+    const reply = await askAI(conversation, memoryContext);
 
-    // 🧹 LIMPIEZA DE MEMORIA: Quitamos la imagen pesada antes de guardar
     if (userImage) {
-      conversation.pop(); // Sacamos el paquete pesado
+      conversation.pop();
       conversation.push({ role: "user", content: userMessage ? `${userMessage} [🖼️ Imagen enviada]` : "[🖼️ Imagen enviada]" });
     }
 
     conversation.push({ role: "assistant", content: reply });
-
-    // 🧠 limitar memoria
     conversation = conversation.slice(-10);
     saveMemory(conversation);
-
     res.json({ reply });
-
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "Error en chat" });
@@ -164,4 +143,3 @@ router.post("/", async (req, res) => {
 });
 
 module.exports = router;
-
