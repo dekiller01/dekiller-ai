@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -20,14 +22,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.dekiller.ai.chat.ChatApiClient
+import com.dekiller.ai.chat.ChatMessage
 import com.dekiller.ai.memory.MemoryItem
 import com.dekiller.ai.memory.MemoryRepository
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var memoryRepository: MemoryRepository
@@ -37,7 +45,7 @@ class MainActivity : ComponentActivity() {
         memoryRepository = MemoryRepository(applicationContext)
         setContent {
             MaterialTheme {
-                DekillerMemoryApp(repository = memoryRepository)
+                DekillerApp(repository = memoryRepository)
             }
         }
     }
@@ -49,167 +57,245 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DekillerMemoryApp(repository: MemoryRepository) {
+private fun DekillerApp(repository: MemoryRepository) {
+    var page by remember { mutableStateOf("chat") }
     var memories by remember { mutableStateOf(repository.all()) }
     var content by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("general") }
     var searchQuery by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<Long?>(null) }
-    var message by remember { mutableStateOf("Los recuerdos se guardan solo en este dispositivo.") }
+    var memoryMessage by remember { mutableStateOf("Los recuerdos se guardan solo en este dispositivo.") }
+
+    var serverUrl by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var chatError by remember { mutableStateOf("") }
+    val chatMessages = remember { mutableStateListOf<ChatMessage>() }
+    val scope = rememberCoroutineScope()
+    val chatClient = remember { ChatApiClient() }
 
     val relevantMemories = remember(memories, searchQuery) {
         if (searchQuery.isBlank()) emptyList()
         else repository.searchRelevant(searchQuery, 8)
     }
 
-    fun refresh() {
-        memories = repository.all()
-    }
-
+    fun refresh() { memories = repository.all() }
     fun clearEditor() {
         content = ""
         category = "general"
         editingId = null
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+    fun sendMessage() {
+        val text = draft.trim()
+        if (text.isEmpty() || sending) return
+        if (serverUrl.isBlank()) {
+            chatError = "Configura primero la dirección de tu servidor."
+            page = "settings"
+            return
+        }
+
+        draft = ""
+        chatError = ""
+        chatMessages.add(ChatMessage("user", text))
+        sending = true
+        scope.launch {
+            try {
+                val matches = repository.searchRelevant(text, 6)
+                val memoryContext = if (matches.isEmpty()) {
+                    "No hay recuerdos guardados relacionados con este mensaje."
+                } else {
+                    matches.joinToString("\n") { "- [${it.category}] ${it.content}" }
+                }
+                val answer = chatClient.send(
+                    baseUrl = serverUrl,
+                    apiKey = apiKey,
+                    history = chatMessages.toList(),
+                    memoryContext = memoryContext
+                )
+                chatMessages.add(ChatMessage("assistant", answer))
+            } catch (error: Exception) {
+                chatError = error.message ?: "No se pudo conectar con el servidor."
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "DEKILLER AI",
+                "DEKILLER AI",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
-            Text("Memoria local", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "Guarda información que quieras que Dekiller AI recuerde. " +
-                    "No se guarda automáticamente todo el chat.",
-                style = MaterialTheme.typography.bodyMedium
-            )
-
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("¿Qué quieres que recuerde?") },
-                minLines = 3
-            )
-            OutlinedTextField(
-                value = category,
-                onValueChange = { category = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Categoría") },
-                supportingText = { Text("Ejemplos: personal, preferencias, proyectos, importante") },
-                singleLine = true
-            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        val text = content.trim()
-                        if (text.isNotEmpty()) {
-                            if (editingId == null) repository.save(text, category)
-                            else repository.update(editingId!!, text, category)
-                            refresh()
-                            clearEditor()
-                            message = "Recuerdo guardado en este dispositivo."
-                        } else {
-                            message = "Escribe algo antes de guardar."
-                        }
-                    },
-                    enabled = content.isNotBlank()
-                ) {
-                    Text(if (editingId == null) "Guardar recuerdo" else "Actualizar")
-                }
-                if (editingId != null) {
-                    TextButton(onClick = { clearEditor() }) { Text("Cancelar") }
-                }
+                TextButton(onClick = { page = "chat" }) { Text("Chat") }
+                TextButton(onClick = { page = "memory" }) { Text("Memoria") }
+                TextButton(onClick = { page = "settings" }) { Text("Conexión") }
             }
-            Text(message, style = MaterialTheme.typography.bodySmall)
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Buscar recuerdos para un contexto") },
-                supportingText = { Text("Busca palabras relacionadas y muestra coincidencias locales.") },
-                singleLine = true
-            )
-
-            if (searchQuery.isNotBlank()) {
-                Text("Recuerdos relevantes", style = MaterialTheme.typography.titleMedium)
-                if (relevantMemories.isEmpty()) {
-                    Text("No encontré recuerdos relacionados.")
-                } else {
-                    relevantMemories.forEach { item ->
-                        MemoryCard(
-                            item = item,
-                            onEdit = {
-                                editingId = item.id
-                                content = item.content
-                                category = item.category
-                            },
-                            onDelete = {
-                                repository.delete(item.id)
-                                refresh()
-                                if (editingId == item.id) clearEditor()
-                                message = "Recuerdo eliminado."
-                            }
+            when (page) {
+                "settings" -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Conectar con Dekiller AI Core", style = MaterialTheme.typography.titleLarge)
+                        Text("Introduce la URL base de tu servidor. No añadas /v1/messages al final.")
+                        OutlinedTextField(
+                            value = serverUrl,
+                            onValueChange = { serverUrl = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("URL del servidor (HTTPS)") },
+                            placeholder = { Text("https://tu-servidor.example.com") },
+                            singleLine = true
                         )
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Token del servidor (opcional)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+                        Text(
+                            "El token solo permanece en memoria mientras la aplicación está abierta; " +
+                                "no se guarda en el APK ni en almacenamiento permanente. Si el servidor no exige token, déjalo vacío.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text("La conexión usa /v1/messages, compatible con el backend actual.")
                     }
                 }
-            }
-
-            Text("Todos los recuerdos (${memories.size})", style = MaterialTheme.typography.titleMedium)
-            if (memories.isEmpty()) {
-                Text("Todavía no hay recuerdos. Añade uno para comenzar.")
-            } else {
-                memories.forEach { item ->
-                    MemoryCard(
-                        item = item,
-                        onEdit = {
-                            editingId = item.id
-                            content = item.content
-                            category = item.category
-                        },
-                        onDelete = {
-                            repository.delete(item.id)
-                            refresh()
-                            if (editingId == item.id) clearEditor()
-                            message = "Recuerdo eliminado."
+                "memory" -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Memoria local", style = MaterialTheme.typography.titleLarge)
+                        Text("Los recuerdos relacionados se adjuntan al contexto del chat. No se envía toda tu memoria.")
+                        OutlinedTextField(
+                            value = content,
+                            onValueChange = { content = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("¿Qué quieres que recuerde?") },
+                            minLines = 3
+                        )
+                        OutlinedTextField(
+                            value = category,
+                            onValueChange = { category = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Categoría") },
+                            singleLine = true
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    if (content.isNotBlank()) {
+                                        if (editingId == null) repository.save(content, category)
+                                        else repository.update(editingId!!, content, category)
+                                        refresh()
+                                        clearEditor()
+                                        memoryMessage = "Recuerdo guardado."
+                                    }
+                                },
+                                enabled = content.isNotBlank()
+                            ) { Text(if (editingId == null) "Guardar" else "Actualizar") }
+                            if (editingId != null) TextButton(onClick = { clearEditor() }) { Text("Cancelar") }
                         }
+                        Text(memoryMessage, style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Buscar recuerdos") },
+                            singleLine = true
+                        )
+                        if (searchQuery.isNotBlank()) {
+                            Text("Coincidencias", style = MaterialTheme.typography.titleMedium)
+                            relevantMemories.forEach { item ->
+                                MemoryCard(item, onEdit = {
+                                    editingId = item.id; content = item.content; category = item.category
+                                }, onDelete = {
+                                    repository.delete(item.id); refresh()
+                                    if (editingId == item.id) clearEditor()
+                                    memoryMessage = "Recuerdo eliminado."
+                                })
+                            }
+                        }
+                        Text("Todos los recuerdos (${memories.size})", style = MaterialTheme.typography.titleMedium)
+                        memories.forEach { item ->
+                            MemoryCard(item, onEdit = {
+                                editingId = item.id; content = item.content; category = item.category
+                            }, onDelete = {
+                                repository.delete(item.id); refresh()
+                                if (editingId == item.id) clearEditor()
+                                memoryMessage = "Recuerdo eliminado."
+                            })
+                        }
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (chatMessages.isEmpty()) {
+                            item {
+                                Text(
+                                    "Tu chat está listo. Configura el servidor en Conexión y envía un mensaje.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                        items(chatMessages) { item -> ChatBubble(item) }
+                        if (sending) item { Text("Dekiller AI está pensando…") }
+                    }
+                    if (chatError.isNotBlank()) {
+                        Text(chatError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Escribe un mensaje") },
+                        enabled = !sending
                     )
+                    Button(
+                        onClick = { sendMessage() },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = draft.isNotBlank() && !sending
+                    ) { Text(if (sending) "Enviando…" else "Enviar") }
+                    Text("Los mensajes del chat aún no se guardan al cerrar la aplicación.", style = MaterialTheme.typography.bodySmall)
                 }
             }
-
-            Text(
-                "Privacidad: esta versión guarda los recuerdos en la base de datos privada de la aplicación. " +
-                    "No los sincroniza ni los envía a Internet. No guardes contraseñas ni claves API.",
-                style = MaterialTheme.typography.bodySmall
-            )
         }
     }
 }
 
 @Composable
-private fun MemoryCard(
-    item: MemoryItem,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
+private fun ChatBubble(message: ChatMessage) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                if (message.role == "user") "Tú" else "Dekiller AI",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(message.content, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+@Composable
+private fun MemoryCard(item: MemoryItem, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Text(item.content, style = MaterialTheme.typography.bodyLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
