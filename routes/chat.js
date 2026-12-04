@@ -2,33 +2,35 @@ const express = require("express");
 const fetch = require("node-fetch");
 const router = express.Router();
 const { askAI } = require("../services/ai");
-const fs = require("fs");
+const crypto = require("crypto");
 
-if (!fs.existsSync("memory")) {
-  fs.mkdirSync("memory");
+// El servidor no guarda conversaciones: cada cliente envía su propio historial.
+function cleanHistory(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") &&
+      typeof m.content === "string" && m.content.trim())
+    .slice(-10)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
 }
 
-const memoryPath = "memory/memory.json";
+// Si DEKILLER_API_TOKEN está configurado, se exige en cada petición.
+function requireToken(req, res, next) {
+  const expected = (process.env.DEKILLER_API_TOKEN || "").trim();
+  if (!expected) return next();
+  const hash = (v) => crypto.createHash("sha256").update(v).digest();
+  const received = req.get("authorization") || "";
+  if (crypto.timingSafeEqual(hash(received), hash(`Bearer ${expected}`))) return next();
+  return res.status(401).json({ error: "Token inválido o ausente." });
+}
 
-function loadMemory() {
+router.post("/", requireToken, async (req, res) => {
   try {
-    return JSON.parse(fs.readFileSync(memoryPath));
-  } catch {
-    return [];
-  }
-}
-
-function saveMemory(data) {
-  fs.writeFileSync(memoryPath, JSON.stringify(data, null, 2));
-}
-
-router.post("/", async (req, res) => {
-  try {
-    let conversation = loadMemory();
+    const conversation = cleanHistory(req.body.history);
     const userMessage = req.body.message || "";
     const userImage = req.body.image;
     // Contexto enviado por la app Android. Se usa solo para esta respuesta
-    // y no se agrega al historial persistente del servidor.
+    // y no se guarda en el servidor.
     const memoryContext = typeof req.body.memoryContext === "string"
       ? req.body.memoryContext.slice(0, 6000)
       : "";
@@ -38,13 +40,12 @@ router.post("/", async (req, res) => {
     }
 
     if (userMessage === "/reset") {
-      saveMemory([]);
-      return res.json({ reply: "🧠 Memoria borrada." });
+      return res.json({ reply: "🧠 El servidor ya no guarda memoria. Crea un chat nuevo para empezar de cero." });
     }
 
     if (userMessage === "/help") {
       return res.json({
-        reply: `📌 Comandos:\n/reset → borra memoria\n/help → ver ayuda\n💡 Novedad: Ahora puedes enviarme imágenes de tu pantalla.`
+        reply: `📌 Comandos:\n/help → ver ayuda\n💡 Novedad: Ahora puedes enviarme imágenes de tu pantalla.`
       });
     }
 
@@ -62,10 +63,6 @@ router.post("/", async (req, res) => {
 
       if (paquete !== "") {
         const respuestaApp = `🚀 Ejecutando protocolo: Abriendo ${app}...`;
-        conversation.push({ role: "user", content: userMessage });
-        conversation.push({ role: "assistant", content: respuestaApp });
-        saveMemory(conversation.slice(-10));
-
         return res.json({
           reply: respuestaApp,
           comando: "open_app",
@@ -101,9 +98,6 @@ router.post("/", async (req, res) => {
           ? `🔎 Encontré ${data.results.length} resultados de Pinterest para: ${query}`
           : `🔎 No encontré Pins para: ${query}`;
 
-        conversation.push({ role: "user", content: userMessage });
-        conversation.push({ role: "assistant", content: reply });
-        saveMemory(conversation.slice(-10));
         return res.json({ reply, pinterest: data });
       } catch (error) {
         console.error("Pinterest tool:", error);
@@ -127,14 +121,6 @@ router.post("/", async (req, res) => {
     conversation.push({ role: "user", content: messageContent });
     const reply = await askAI(conversation, memoryContext);
 
-    if (userImage) {
-      conversation.pop();
-      conversation.push({ role: "user", content: userMessage ? `${userMessage} [🖼️ Imagen enviada]` : "[🖼️ Imagen enviada]" });
-    }
-
-    conversation.push({ role: "assistant", content: reply });
-    conversation = conversation.slice(-10);
-    saveMemory(conversation);
     res.json({ reply });
   } catch (error) {
     console.error(error);

@@ -6,6 +6,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -29,9 +30,15 @@ class ChatApiClient {
             ?: throw IllegalArgumentException("No hay un mensaje del usuario para enviar.")
 
         // El servicio actualmente desplegado en Render es Express/Node y expone POST /chat.
-        // apiKey se conserva en la firma por compatibilidad con la pantalla de conexión,
-        // pero este endpoint existente no utiliza autenticación por token.
+        // Solo se envían los mensajes anteriores de la conversación activa.
+        val previous = JSONArray()
+        history.dropLast(1)
+            .filterNot { it.content.startsWith("❌") || it.content.startsWith("⚠️") }
+            .takeLast(10)
+            .forEach { previous.put(JSONObject().put("role", it.role).put("content", it.content)) }
+
         val payload = JSONObject()
+            .put("history", previous)
             .put("message", latestMessage)
             .put("memoryContext", memoryContext)
 
@@ -39,10 +46,16 @@ class ChatApiClient {
             .url(baseUrl.trimEnd('/') + "/chat")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .header("Accept", "application/json")
+            .apply {
+                if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
+            }
             .build()
 
         client.newCall(request).execute().use { response ->
             val responseText = response.body?.string().orEmpty()
+            if (response.code == 401) {
+                throw IllegalStateException("Token incorrecto o vacío. Revísalo en Conexión.")
+            }
             if (!response.isSuccessful) {
                 throw IllegalStateException(
                     "Error HTTP ${response.code}: ${responseText.take(1200).ifBlank { response.message }}"

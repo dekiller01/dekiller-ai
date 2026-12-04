@@ -1,5 +1,6 @@
 package com.dekiller.ai
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -98,7 +100,9 @@ private fun DekillerApp(
     var memoryMessage by remember { mutableStateOf("Los recuerdos se guardan solo en este dispositivo.") }
 
     var serverUrl by remember { mutableStateOf("https://dekiller-ai.onrender.com") }
-    var apiKey by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val settings = remember { context.getSharedPreferences("dekiller_settings", Context.MODE_PRIVATE) }
+    var apiKey by remember { mutableStateOf(settings.getString("api_token", "").orEmpty()) }
     var draft by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var chatError by remember { mutableStateOf("") }
@@ -343,14 +347,17 @@ private fun DekillerApp(
                             singleLine = true
                         )
                         Text(
-                            "El servidor actual usa la ruta /chat y no requiere token. Deja el campo siguiente vacío.",
+                            "Escribe el mismo token configurado en tu servidor. Se guarda en este dispositivo.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         OutlinedTextField(
                             value = apiKey,
-                            onValueChange = { apiKey = it },
+                            onValueChange = {
+                                apiKey = it
+                                settings.edit().putString("api_token", it).apply()
+                            },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Token (no utilizado por este servidor)") },
+                            label = { Text("Token del servidor") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true
                         )

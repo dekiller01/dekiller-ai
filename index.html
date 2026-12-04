@@ -45,6 +45,11 @@
 
 <script>
 let base64Image = null;
+const chatHistory = [];
+
+function readToken() {
+  try { return localStorage.getItem("dekiller_token") || ""; } catch { return ""; }
+}
 
 document.getElementById("msg").addEventListener("keypress", function(event) {
   if (event.key === "Enter") send();
@@ -82,13 +87,28 @@ async function send() {
   removeImage();
 
   try {
-    const res = await fetch("https://dekiller-ai.onrender.com/chat", {
+    const request = (token) => fetch("https://dekiller-ai.onrender.com/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: payloadMessage, image: payloadImage })
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { "Authorization": `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({ message: payloadMessage, image: payloadImage, history: chatHistory.slice(-10) })
     });
+    let res = await request(readToken());
+    if (res.status === 401) {
+      const token = (prompt("Token de Dekiller AI:") || "").trim();
+      res = await request(token);
+      if (res.ok) {
+        try { localStorage.setItem("dekiller_token", token); } catch {}
+      }
+    }
     const data = await res.json();
-    chat.innerHTML += `<div class="msg bot">${formatMessage(data.reply || data.text || "Recibido")}</div>`;
+    if (res.ok && data.reply) {
+      chatHistory.push({ role: "user", content: payloadMessage || "[Imagen enviada]" });
+      chatHistory.push({ role: "assistant", content: data.reply });
+    }
+    chat.innerHTML += `<div class="msg bot">${formatMessage(data.reply || data.text || data.error || "Recibido")}</div>`;
     if (data.pinterest && Array.isArray(data.pinterest.results)) {
       renderPinterestResults(data.pinterest.results);
     }
