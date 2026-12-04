@@ -33,31 +33,44 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dekiller.ai.chat.ChatApiClient
 import com.dekiller.ai.chat.ChatMessage
+import com.dekiller.ai.chat.ChatHistoryRepository
 import com.dekiller.ai.memory.MemoryItem
 import com.dekiller.ai.memory.MemoryRepository
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var memoryRepository: MemoryRepository
+    private lateinit var chatHistoryRepository: ChatHistoryRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         memoryRepository = MemoryRepository(applicationContext)
+        chatHistoryRepository = ChatHistoryRepository(applicationContext)
+        val conversationId = chatHistoryRepository.getOrCreateActiveConversation()
         setContent {
             MaterialTheme {
-                DekillerApp(repository = memoryRepository)
+                DekillerApp(
+                    repository = memoryRepository,
+                    chatHistoryRepository = chatHistoryRepository,
+                    conversationId = conversationId
+                )
             }
         }
     }
 
     override fun onDestroy() {
         if (::memoryRepository.isInitialized) memoryRepository.close()
+        if (::chatHistoryRepository.isInitialized) chatHistoryRepository.close()
         super.onDestroy()
     }
 }
 
 @Composable
-private fun DekillerApp(repository: MemoryRepository) {
+private fun DekillerApp(
+    repository: MemoryRepository,
+    chatHistoryRepository: ChatHistoryRepository,
+    conversationId: Long
+) {
     var page by remember { mutableStateOf("chat") }
     var memories by remember { mutableStateOf(repository.all()) }
     var content by remember { mutableStateOf("") }
@@ -71,7 +84,11 @@ private fun DekillerApp(repository: MemoryRepository) {
     var draft by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var chatError by remember { mutableStateOf("") }
-    val chatMessages = remember { mutableStateListOf<ChatMessage>() }
+    val chatMessages = remember(conversationId) {
+        mutableStateListOf<ChatMessage>().apply {
+            addAll(chatHistoryRepository.getMessages(conversationId))
+        }
+    }
     val scope = rememberCoroutineScope()
     val chatClient = remember { ChatApiClient() }
 
@@ -98,6 +115,12 @@ private fun DekillerApp(repository: MemoryRepository) {
 
         draft = ""
         chatError = ""
+        try {
+            chatHistoryRepository.addMessage(conversationId, "user", text)
+        } catch (error: Exception) {
+            chatError = "No se pudo guardar el mensaje: ${error.message}"
+            return
+        }
         chatMessages.add(ChatMessage("user", text))
         sending = true
         scope.launch {
@@ -114,6 +137,7 @@ private fun DekillerApp(repository: MemoryRepository) {
                     history = chatMessages.toList(),
                     memoryContext = memoryContext
                 )
+                chatHistoryRepository.addMessage(conversationId, "assistant", answer)
                 chatMessages.add(ChatMessage("assistant", answer))
             } catch (error: Exception) {
                 chatError = error.message ?: "No se pudo conectar con el servidor."
@@ -270,7 +294,7 @@ private fun DekillerApp(repository: MemoryRepository) {
                         modifier = Modifier.fillMaxWidth(),
                         enabled = draft.isNotBlank() && !sending
                     ) { Text(if (sending) "Enviando…" else "Enviar") }
-                    Text("Los mensajes del chat aún no se guardan al cerrar la aplicación.", style = MaterialTheme.typography.bodySmall)
+                    Text("Tus conversaciones se guardan localmente en este dispositivo.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
