@@ -147,7 +147,7 @@ private fun DekillerApp(repository: MemoryRepository) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Conectar con Dekiller AI Core", style = MaterialTheme.typography.titleLarge)
-                        Text("Introduce la URL base de tu servidor. No añadas /v1/messages al final.")
+                        Text("Introduce la URL base de tu servidor. No añadas /chat al final.")
                         OutlinedTextField(
                             value = serverUrl,
                             onValueChange = { serverUrl = it },
@@ -156,20 +156,19 @@ private fun DekillerApp(repository: MemoryRepository) {
                             placeholder = { Text("https://tu-servidor.example.com") },
                             singleLine = true
                         )
+                        Text(
+                            "El servidor actual usa la ruta /chat y no requiere token. Deja el campo siguiente vacío.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         OutlinedTextField(
                             value = apiKey,
                             onValueChange = { apiKey = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Token del servidor (opcional)") },
+                            label = { Text("Token (no utilizado por este servidor)") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true
                         )
-                        Text(
-                            "El token solo permanece en memoria mientras la aplicación está abierta; " +
-                                "no se guarda en el APK ni en almacenamiento permanente. Si el servidor no exige token, déjalo vacío.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text("La conexión usa /v1/messages, compatible con el backend actual.")
+                        Text("La app envía los recuerdos relevantes junto al mensaje; el servidor los usa solo para generar esa respuesta.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 "memory" -> {
