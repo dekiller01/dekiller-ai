@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val stableDebugKeystorePath = System.getenv("DEKILLER_DEBUG_KEYSTORE_PATH")
+
 android {
     namespace = "com.dekiller.ai"
     compileSdk = 35
@@ -16,7 +18,23 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        if (!stableDebugKeystorePath.isNullOrBlank()) {
+            create("stableDebug") {
+                storeFile = file(stableDebugKeystorePath)
+                storePassword = System.getenv("DEKILLER_DEBUG_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("DEKILLER_DEBUG_KEY_ALIAS")
+                keyPassword = System.getenv("DEKILLER_DEBUG_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            if (!stableDebugKeystorePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("stableDebug")
+            }
+        }
         release {
             isMinifyEnabled = false
         }
