@@ -46,6 +46,8 @@ import com.dekiller.ai.chat.ChatMessage
 import com.dekiller.ai.chat.ChatHistoryRepository
 import com.dekiller.ai.memory.MemoryItem
 import com.dekiller.ai.memory.MemoryRepository
+import com.dekiller.ai.memory.MemorySuggestion
+import com.dekiller.ai.memory.MemorySuggestionEngine
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -98,6 +100,10 @@ private fun DekillerApp(
     var searchQuery by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<Long?>(null) }
     var memoryMessage by remember { mutableStateOf("Los recuerdos se guardan solo en este dispositivo.") }
+    var pendingMemorySuggestion by remember { mutableStateOf<MemorySuggestion?>(null) }
+    var suggestionContent by remember { mutableStateOf("") }
+    var suggestionCategory by remember { mutableStateOf("general") }
+    var showMemorySuggestionDialog by remember { mutableStateOf(false) }
 
     var serverUrl by remember { mutableStateOf("https://dekiller-ai.onrender.com") }
     val context = LocalContext.current
@@ -206,6 +212,7 @@ private fun DekillerApp(
             return
         }
 
+        val detectedSuggestion = MemorySuggestionEngine.detect(text)
         val requestConversationId = activeConversationId
 
         draft = ""
@@ -241,6 +248,12 @@ private fun DekillerApp(
                 chatError = error.message ?: "No se pudo conectar con el servidor."
             } finally {
                 sending = false
+                if (detectedSuggestion != null && pendingMemorySuggestion == null) {
+                    pendingMemorySuggestion = detectedSuggestion
+                    suggestionContent = detectedSuggestion.content
+                    suggestionCategory = detectedSuggestion.category
+                    showMemorySuggestionDialog = true
+                }
             }
         }
     }
@@ -522,6 +535,66 @@ private fun DekillerApp(
                             deleteTarget = null
                         }
                     ) { Text("Cancelar") }
+                }
+            )
+        }
+        if (showMemorySuggestionDialog && pendingMemorySuggestion != null) {
+            AlertDialog(
+                onDismissRequest = {
+                    showMemorySuggestionDialog = false
+                    pendingMemorySuggestion = null
+                    suggestionContent = ""
+                    suggestionCategory = "general"
+                },
+                title = { Text("¿Guardar este recuerdo?") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Dekiller AI detectó algo que quizá quieras recordar. Revísalo antes de guardarlo.")
+                        OutlinedTextField(
+                            value = suggestionContent,
+                            onValueChange = { suggestionContent = it.take(300) },
+                            label = { Text("Contenido del recuerdo") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = suggestionCategory,
+                            onValueChange = { suggestionCategory = it.take(40) },
+                            label = { Text("Categoría") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            try {
+                                repository.save(
+                                    suggestionContent.trim(),
+                                    suggestionCategory.trim().ifBlank { "general" }
+                                )
+                                refresh()
+                                memoryMessage = "Recuerdo guardado desde una sugerencia."
+                                showMemorySuggestionDialog = false
+                                pendingMemorySuggestion = null
+                                suggestionContent = ""
+                                suggestionCategory = "general"
+                            } catch (error: Exception) {
+                                chatError = error.message ?: "No se pudo guardar el recuerdo."
+                            }
+                        },
+                        enabled = suggestionContent.isNotBlank()
+                    ) { Text("Guardar") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showMemorySuggestionDialog = false
+                            pendingMemorySuggestion = null
+                            suggestionContent = ""
+                            suggestionCategory = "general"
+                        }
+                    ) { Text("Descartar") }
                 }
             )
         }
