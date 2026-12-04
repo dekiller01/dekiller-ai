@@ -66,7 +66,7 @@ private fun DekillerApp(repository: MemoryRepository) {
     var editingId by remember { mutableStateOf<Long?>(null) }
     var memoryMessage by remember { mutableStateOf("Los recuerdos se guardan solo en este dispositivo.") }
 
-    var serverUrl by remember { mutableStateOf("") }
+    var serverUrl by remember { mutableStateOf("https://dekiller-ai.onrender.com") }
     var apiKey by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
