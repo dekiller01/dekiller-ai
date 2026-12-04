@@ -1,9 +1,16 @@
 package com.dekiller.ai.chat
 
-import android.content.Context
 import android.content.ContentValues
+import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+
+data class ChatConversation(
+    val id: Long,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long
+)
 
 class ChatHistoryRepository(context: Context) {
     private val prefs = context.applicationContext
@@ -11,25 +18,128 @@ class ChatHistoryRepository(context: Context) {
 
     private val dbHelper = HistoryDatabase(context.applicationContext)
 
+    fun getActiveConversationId(): Long {
+        return prefs.getLong("active_conversation_id", -1L)
+    }
+
+    fun setActiveConversation(id: Long) {
+        require(conversationExists(id)) {
+            "La conversación no existe."
+        }
+        prefs.edit().putLong("active_conversation_id", id).apply()
+    }
+
     fun getOrCreateActiveConversation(): Long {
-        val savedId = prefs.getLong("active_conversation_id", -1L)
+        val savedId = getActiveConversationId()
 
         if (savedId > 0 && conversationExists(savedId)) {
             return savedId
         }
 
+        val id = insertConversation("Nueva conversación")
+        setActiveConversation(id)
+        return id
+    }
+
+    fun createConversation(title: String = "Nueva conversación"): Long {
+        val cleanTitle = title.trim().ifBlank { "Nueva conversación" }
+        val id = insertConversation(cleanTitle)
+        setActiveConversation(id)
+        return id
+    }
+
+    private fun insertConversation(title: String): Long {
+        val now = System.currentTimeMillis()
         val values = ContentValues().apply {
-            put("title", "Nueva conversación")
-            put("created_at", System.currentTimeMillis())
+            put("title", title)
+            put("created_at", now)
+            put("updated_at", now)
+        }
+
+        return dbHelper.writableDatabase.insertOrThrow(
+            "conversations", null, values
+        )
+    }
+
+    fun getConversations(): List<ChatConversation> {
+        val conversations = mutableListOf<ChatConversation>()
+
+        dbHelper.readableDatabase.query(
+            "conversations",
+            arrayOf("id", "title", "created_at", "updated_at"),
+            null,
+            null,
+            null,
+            null,
+            "updated_at DESC, id DESC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                conversations.add(
+                    ChatConversation(
+                        id = cursor.getLong(0),
+                        title = cursor.getString(1),
+                        createdAt = cursor.getLong(2),
+                        updatedAt = cursor.getLong(3)
+                    )
+                )
+            }
+        }
+
+        return conversations
+    }
+
+    fun renameConversation(id: Long, title: String) {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotBlank()) {
+            "El título no puede estar vacío."
+        }
+
+        val values = ContentValues().apply {
+            put("title", cleanTitle.take(60))
             put("updated_at", System.currentTimeMillis())
         }
 
-        val id = dbHelper.writableDatabase.insertOrThrow(
-            "conversations", null, values
+        val updated = dbHelper.writableDatabase.update(
+            "conversations",
+            values,
+            "id = ?",
+            arrayOf(id.toString())
         )
 
-        prefs.edit().putLong("active_conversation_id", id).apply()
-        return id
+        require(updated > 0) {
+            "No se encontró la conversación."
+        }
+    }
+
+    fun deleteConversation(id: Long): Long {
+        val db = dbHelper.writableDatabase
+        val wasActive = getActiveConversationId() == id
+
+        db.beginTransaction()
+        try {
+            val deleted = db.delete(
+                "conversations",
+                "id = ?",
+                arrayOf(id.toString())
+            )
+
+            require(deleted > 0) {
+                "No se encontró la conversación."
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        if (wasActive) {
+            val next = getConversations().firstOrNull()
+            val nextId = next?.id ?: insertConversation("Nueva conversación")
+            setActiveConversation(nextId)
+            return nextId
+        }
+
+        return getActiveConversationId()
     }
 
     private fun conversationExists(id: Long): Boolean {
@@ -138,6 +248,10 @@ class ChatHistoryRepository(context: Context) {
             null,
             1
         ) {
+
+        override fun onConfigure(db: SQLiteDatabase) {
+            db.setForeignKeyConstraintsEnabled(true)
+        }
 
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
