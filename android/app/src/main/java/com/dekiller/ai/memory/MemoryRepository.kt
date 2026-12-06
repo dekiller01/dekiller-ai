@@ -2,6 +2,7 @@ package com.dekiller.ai.memory
 
 import android.content.Context
 import java.util.Locale
+import java.text.Normalizer
 
 /**
  * Simple, deterministic keyword retrieval for the first offline-memory release.
@@ -13,6 +14,43 @@ class MemoryRepository(context: Context) {
     fun save(content: String, category: String): Long {
         require(content.isNotBlank()) { "El recuerdo no puede estar vacío." }
         return database.insertMemory(content, category)
+    }
+
+    fun saveIfNotExists(content: String, category: String): Long? {
+        require(content.isNotBlank()) { "El recuerdo no puede estar vacío." }
+
+        val normalized = normalizeContent(content)
+
+        val alreadyExists = database.getAllMemories().any {
+            normalizeContent(it.content) == normalized
+        }
+
+        if (alreadyExists) return null
+
+        return database.insertMemory(content, category)
+    }
+
+    private fun normalizeContent(content: String): String {
+        return Normalizer.normalize(content.trim(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+    }
+
+    fun updateIfNotDuplicate(id: Long, content: String, category: String): Boolean? {
+        require(content.isNotBlank()) { "El recuerdo no puede estar vacío." }
+
+        val normalized = normalizeContent(content)
+        require(normalized.isNotBlank()) { "El recuerdo no contiene texto válido." }
+
+        val alreadyExists = database.getAllMemories().any {
+            it.id != id && normalizeContent(it.content) == normalized
+        }
+
+        if (alreadyExists) return null
+
+        return database.updateMemory(id, content, category) > 0
     }
 
     fun update(id: Long, content: String, category: String): Boolean {

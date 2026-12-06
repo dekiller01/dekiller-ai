@@ -402,11 +402,27 @@ private fun DekillerApp(
                             Button(
                                 onClick = {
                                     if (content.isNotBlank()) {
-                                        if (editingId == null) repository.save(content, category)
-                                        else repository.update(editingId!!, content, category)
+                                        if (editingId == null) {
+                                            val saved = repository.saveIfNotExists(content, category)
+                                            memoryMessage = if (saved == null) {
+                                                "Este recuerdo ya existe."
+                                            } else {
+                                                "Recuerdo guardado."
+                                            }
+                                        } else {
+                                            val updated = repository.updateIfNotDuplicate(
+                                                editingId!!,
+                                                content,
+                                                category
+                                            )
+                                            memoryMessage = when (updated) {
+                                                null -> "Ya existe otro recuerdo con ese contenido."
+                                                true -> "Recuerdo actualizado."
+                                                false -> "No se encontró el recuerdo."
+                                            }
+                                        }
                                         refresh()
                                         clearEditor()
-                                        memoryMessage = "Recuerdo guardado."
                                     }
                                 },
                                 enabled = content.isNotBlank()
@@ -569,12 +585,16 @@ private fun DekillerApp(
                     TextButton(
                         onClick = {
                             try {
-                                repository.save(
+                                val saved = repository.saveIfNotExists(
                                     suggestionContent.trim(),
                                     suggestionCategory.trim().ifBlank { "general" }
                                 )
                                 refresh()
-                                memoryMessage = "Recuerdo guardado desde una sugerencia."
+                                memoryMessage = if (saved == null) {
+                                    "Este recuerdo ya existe."
+                                } else {
+                                    "Recuerdo guardado desde una sugerencia."
+                                }
                                 showMemorySuggestionDialog = false
                                 pendingMemorySuggestion = null
                                 suggestionContent = ""
