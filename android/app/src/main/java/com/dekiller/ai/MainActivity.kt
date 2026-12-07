@@ -48,6 +48,7 @@ import com.dekiller.ai.memory.MemoryItem
 import com.dekiller.ai.memory.MemoryRepository
 import com.dekiller.ai.memory.MemorySuggestion
 import com.dekiller.ai.memory.MemorySuggestionEngine
+import com.dekiller.ai.project.ProjectRepository
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -108,6 +109,10 @@ private fun DekillerApp(
     var serverUrl by remember { mutableStateOf("https://dekiller-ai.onrender.com") }
     val context = LocalContext.current
     val settings = remember { context.getSharedPreferences("dekiller_settings", Context.MODE_PRIVATE) }
+    val projectRepository = remember { ProjectRepository(context) }
+    var lucyaEnabled by remember { mutableStateOf(projectRepository.isLucyaEnabled()) }
+    var lucyaKnowledge by remember { mutableStateOf(projectRepository.getLucyaKnowledge()) }
+    var projectMessage by remember { mutableStateOf("El conocimiento se guarda en este dispositivo.") }
     var apiKey by remember { mutableStateOf(settings.getString("api_token", "").orEmpty()) }
     var draft by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
@@ -230,11 +235,27 @@ private fun DekillerApp(
         scope.launch {
             try {
                 val matches = repository.searchRelevant(text, 6)
-                val memoryContext = if (matches.isEmpty()) {
-                    "No hay recuerdos guardados relacionados con este mensaje."
+                val personalContext = if (matches.isEmpty()) {
+                    "No hay recuerdos personales relacionados con este mensaje."
                 } else {
                     matches.joinToString("\n") { "- [${it.category}] ${it.content}" }
                 }
+
+                val projectContext = if (projectRepository.isLucyaEnabled()) {
+                    projectRepository.getLucyaKnowledge().trim().take(3500)
+                } else {
+                    ""
+                }
+
+                val memoryContext = buildString {
+                    append("=== MEMORIA PERSONAL ===\n")
+                    append(personalContext.take(2000))
+
+                    if (projectContext.isNotBlank()) {
+                        append("\n\n=== PROYECTO ACTIVO: LUCYA ===\n")
+                        append(projectContext)
+                    }
+                }.take(6000)
                 val answer = chatClient.send(
                     baseUrl = serverUrl,
                     apiKey = apiKey,
@@ -269,12 +290,23 @@ private fun DekillerApp(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { page = "chat" }) { Text("Chat") }
-                TextButton(onClick = { page = "memory" }) { Text("Memoria") }
-                TextButton(onClick = { page = "settings" }) { Text("Conexión") }
-                TextButton(onClick = { refreshConversations(); page = "conversations" }, enabled = !sending) { Text("Chats") }
-                TextButton(onClick = { createNewConversation(); page = "chat" }, enabled = !sending) { Text("Nuevo") }
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    TextButton(onClick = { page = "chat" }) { Text("Chat") }
+                    TextButton(onClick = { page = "memory" }) { Text("Memoria") }
+                    TextButton(onClick = { page = "projects" }) { Text("Proyectos") }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    TextButton(onClick = { page = "settings" }) { Text("Conexión") }
+                    TextButton(onClick = { refreshConversations(); page = "conversations" }, enabled = !sending) { Text("Chats") }
+                    TextButton(onClick = { createNewConversation(); page = "chat" }, enabled = !sending) { Text("Nuevo") }
+                }
             }
 
             when (page) {
@@ -340,6 +372,100 @@ private fun DekillerApp(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                "projects" -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            "Mis proyectos",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    "Lucya",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+
+                                Text(
+                                    "Proyecto de videojuego. Aquí puedes guardar su historia, personajes, mecánicas y decisiones de desarrollo."
+                                )
+
+                                Text(
+                                    if (lucyaEnabled) {
+                                        "Contexto de Lucya activado para el chat."
+                                    } else {
+                                        "Contexto de Lucya desactivado."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (lucyaEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+
+                                Button(
+                                    onClick = {
+                                        lucyaEnabled = !lucyaEnabled
+                                        projectRepository.setLucyaEnabled(lucyaEnabled)
+                                        projectMessage = if (lucyaEnabled) {
+                                            "Lucya se incluirá en el contexto de las próximas respuestas."
+                                        } else {
+                                            "Lucya ya no se incluirá en el contexto del chat."
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        if (lucyaEnabled) {
+                                            "Desactivar contexto"
+                                        } else {
+                                            "Activar contexto"
+                                        }
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = lucyaKnowledge,
+                                    onValueChange = { lucyaKnowledge = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Conocimiento de Lucya") },
+                                    placeholder = {
+                                        Text("Historia, personajes, mecánicas, decisiones y detalles del juego...")
+                                    },
+                                    minLines = 8
+                                )
+
+                                Button(
+                                    onClick = {
+                                        projectRepository.saveLucyaKnowledge(lucyaKnowledge)
+                                        projectMessage = "Conocimiento de Lucya guardado."
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = lucyaKnowledge.isNotBlank()
+                                ) {
+                                    Text("Guardar conocimiento")
+                                }
+
+                                Text(
+                                    projectMessage,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
                         }
                     }
