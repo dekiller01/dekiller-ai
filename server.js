@@ -11,8 +11,10 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // conectar rutas
 const chatRoute = require("./routes/chat");
 const pinterestRoute = require("./routes/pinterest");
+const stellarRoute = require("./routes/stellar");
 app.use("/chat", chatRoute);
 app.use("/pinterest", pinterestRoute);
+app.use("/stellar", stellarRoute);
 
 // AQUÍ ESTÁ LA MAGIA: Le indicamos que envíe tu diseño web
 app.get("/", (req, res) => {
