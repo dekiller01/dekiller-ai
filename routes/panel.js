@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const router = express.Router();
 
-// Stellar (solo lectura): el bot de WhatsApp envía aquí una foto de su estado y la app la consulta.
+// Panel (solo lectura): el bot de WhatsApp envía aquí una foto de su estado y la app la consulta.
 // Igual que /chat, el servidor no guarda nada en disco: todo vive en memoria y se pierde al reiniciar.
 // Si el servidor se reinicia, en la siguiente sincronización el bot vuelve a enviar su foto completa.
 const ONLINE_MS = 90 * 1000;      // sin avisos en 90 s = desconectado
@@ -19,11 +19,12 @@ function tokenMatches(header, expected) {
   return crypto.timingSafeEqual(digest(header || ""), digest(`Bearer ${expected}`));
 }
 
-// Cada ruta exige su propio token: STELLAR_BOT_TOKEN (el bot) o STELLAR_APP_TOKEN (la app)
+// Cada ruta exige su propio token: PANEL_BOT_TOKEN (el bot) o PANEL_APP_TOKEN (la app).
+// También se aceptan los nombres viejos STELLAR_BOT_TOKEN / STELLAR_APP_TOKEN para no romper lo ya configurado.
 function requireToken(envName) {
   return (req, res, next) => {
-    const expected = (process.env[envName] || "").trim();
-    if (!expected) return res.status(503).json({ error: "Stellar no está configurado en el servidor." });
+    const expected = (process.env[envName] || process.env[envName.replace("PANEL_", "STELLAR_")] || "").trim();
+    if (!expected) return res.status(503).json({ error: "El panel no está configurado en el servidor." });
     if (!tokenMatches(req.get("authorization"), expected)) {
       return res.status(401).json({ error: "Token inválido o ausente." });
     }
@@ -51,7 +52,7 @@ function validSnapshot(s) {
 }
 
 // ---- El bot ----
-router.post("/bot/sync", requireToken("STELLAR_BOT_TOKEN"), (req, res) => {
+router.post("/bot/sync", requireToken("PANEL_BOT_TOKEN"), (req, res) => {
   const body = req.body || {};
   const id = body.botId;
   if (typeof id !== "string" || !BOT_ID.test(id)) return res.status(400).json({ error: "botId inválido." });
@@ -81,7 +82,7 @@ router.post("/bot/sync", requireToken("STELLAR_BOT_TOKEN"), (req, res) => {
 });
 
 // ---- La app ----
-router.get("/bots", requireToken("STELLAR_APP_TOKEN"), (req, res) => {
+router.get("/bots", requireToken("PANEL_APP_TOKEN"), (req, res) => {
   res.json([...bots].map(([id, b]) => ({
     id, name: b.meta.name, online: isOnline(b), connected: b.meta.connected && isOnline(b),
     lastSeen: new Date(b.receivedAt).toISOString(), totals: b.snapshot?.totals || null
@@ -94,7 +95,7 @@ function findBot(req, res) {
   return bot;
 }
 
-router.get("/bots/:id", requireToken("STELLAR_APP_TOKEN"), (req, res) => {
+router.get("/bots/:id", requireToken("PANEL_APP_TOKEN"), (req, res) => {
   const bot = findBot(req, res);
   if (!bot) return;
   const groups = (bot.snapshot?.groups || []).map((g) => ({
@@ -108,7 +109,7 @@ router.get("/bots/:id", requireToken("STELLAR_APP_TOKEN"), (req, res) => {
   });
 });
 
-router.get("/bots/:id/groups/:jid", requireToken("STELLAR_APP_TOKEN"), (req, res) => {
+router.get("/bots/:id/groups/:jid", requireToken("PANEL_APP_TOKEN"), (req, res) => {
   const bot = findBot(req, res);
   if (!bot) return;
   const group = (bot.snapshot?.groups || []).find((g) => g.jid === req.params.jid);
@@ -116,7 +117,7 @@ router.get("/bots/:id/groups/:jid", requireToken("STELLAR_APP_TOKEN"), (req, res
   res.json(group);
 });
 
-router.get("/bots/:id/audit", requireToken("STELLAR_APP_TOKEN"), (req, res) => {
+router.get("/bots/:id/audit", requireToken("PANEL_APP_TOKEN"), (req, res) => {
   const bot = findBot(req, res);
   if (!bot) return;
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);

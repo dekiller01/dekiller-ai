@@ -11,10 +11,11 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // conectar rutas
 const chatRoute = require("./routes/chat");
 const pinterestRoute = require("./routes/pinterest");
-const stellarRoute = require("./routes/stellar");
+const panelRoute = require("./routes/panel");
 app.use("/chat", chatRoute);
 app.use("/pinterest", pinterestRoute);
-app.use("/stellar", stellarRoute);
+app.use("/panel", panelRoute);
+app.use("/stellar", panelRoute); // alias antiguo
 
 // AQUÍ ESTÁ LA MAGIA: Le indicamos que envíe tu diseño web
 app.get("/", (req, res) => {
